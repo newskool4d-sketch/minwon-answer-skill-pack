@@ -364,14 +364,14 @@ class SanitizeCliTest(unittest.TestCase):
 
     def test_invalid_utf8_stdout_mode_writes_nothing(self):
         self.write_src("가".encode("utf-8")[:2])
-        code, stdout, stderr = run_cli(self.src)
+        code, stdout, stderr = run_cli(self.src, "--stdout")
         self.assertEqual(code, 1)
         self.assertEqual(stdout, b"")
         self.assertIn("UTF-8로 읽을 수 없는 바이트", stderr)
 
     def test_invalid_utf8_line_number_counts_lone_cr(self):
         self.write_src(b"a\rb\r\xff")
-        code, _, stderr = run_cli(self.src)
+        code, _, stderr = run_cli(self.src, "--stdout")
         self.assertEqual(code, 1)
         self.assertIn("4바이트 위치(줄 3)", stderr)
 
@@ -400,13 +400,13 @@ class SanitizeCliTest(unittest.TestCase):
     def test_invalid_utf8_line_number_counts_line_separators(self):
         prefix = f"가{LS}나{NEL}다\r\n".encode("utf-8")
         self.write_src(prefix + b"\xff")
-        code, _, stderr = run_cli(self.src)
+        code, _, stderr = run_cli(self.src, "--stdout")
         self.assertEqual(code, 1)
         self.assertIn(f"{len(prefix)}바이트 위치(줄 4)", stderr)
 
     def test_invalid_utf8_offset_counts_bom(self):
         self.write_src(b"\xef\xbb\xbfab\xff")
-        code, _, stderr = run_cli(self.src)
+        code, _, stderr = run_cli(self.src, "--stdout")
         self.assertEqual(code, 1)
         self.assertIn("5바이트 위치(줄 1)", stderr)
 
@@ -445,9 +445,32 @@ class SanitizeCliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("오류", stderr)
 
+    def test_output_mode_required_before_input_is_opened(self):
+        with mock.patch.object(mod, "open", create=True) as open_input, \
+                contextlib.redirect_stdout(io.StringIO()) as stdout, \
+                contextlib.redirect_stderr(io.StringIO()) as stderr, \
+                self.assertRaises(SystemExit) as error:
+            mod.main([str(self.src)])
+        self.assertEqual(error.exception.code, 1)
+        open_input.assert_not_called()
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("--stdout", stderr.getvalue())
+
+    def test_invalid_output_modes_do_not_emit_body_or_change_output(self):
+        body = "가상 민원 본문"
+        self.write_src(body.encode("utf-8"))
+        self.out.write_bytes(b"existing output")
+        for options in ([], ["-o", self.out, "--stdout"], ["--std"], ["--output="]):
+            with self.subTest(options=options):
+                code, stdout, stderr = run_cli(self.src, *options)
+                self.assertEqual(code, 1, stderr)
+                self.assertEqual(stdout, b"")
+                self.assertNotIn(body, stderr)
+                self.assertEqual(self.out.read_bytes(), b"existing output")
+
     def test_stdout_mode_outputs_nfc_text(self):
         self.write_src(unicodedata.normalize("NFD", "민원 답변\r\n끝").encode("utf-8"))
-        code, stdout, stderr = run_cli(self.src)
+        code, stdout, stderr = run_cli(self.src, "--stdout")
         self.assertEqual(code, 0, stderr)
         self.assertEqual(stdout, "민원 답변\r\n끝".encode("utf-8"))
         self.assertIn("[안내] NFC 정규화", stderr)

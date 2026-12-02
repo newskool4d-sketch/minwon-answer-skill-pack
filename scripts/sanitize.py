@@ -15,8 +15,9 @@ VS1~3은 통합 한자의 공식 표준 이형 표기 쌍일 때만 남기고 �
 사용법:
     python <스킬 폴더>/scripts/sanitize.py <원문.txt> -o <정제본.txt>
 
-    -o 없이 실행하면 정제본을 stdout으로 낸다. Windows PowerShell 5.1에서 '>'로
-    리디렉션하면 인코딩이 바뀌어 내용이 손상되므로 파일 저장은 -o로 한다.
+    출력 방식을 생략하면 원문을 읽기 전에 종료한다. 표준출력이 필요한 경우에만
+    --stdout을 명시한다. 정제본에는 개인정보가 남을 수 있다. Windows PowerShell 5.1에서
+    '>'로 리디렉션하면 인코딩이 바뀌어 내용이 손상되므로 파일 저장은 -o로 한다.
 
 종료 코드:
     0  정상 — 제거·경고 없음 (줄바꿈 변환·NFC 정규화만 적용될 수 있음)
@@ -453,10 +454,15 @@ def main(argv=None) -> int:
             stream.reconfigure(encoding="utf-8")
     err = sys.stderr
 
-    ap = _Parser(description="민원 원문 비가시 문자 제거 + NFC 정규화(호환 한자 제외)")
+    ap = _Parser(description="민원 원문 비가시 문자 제거 + NFC 정규화(호환 한자 제외)",
+                 allow_abbrev=False)
     ap.add_argument("input", help="원문 텍스트 파일 경로 (UTF-8)")
-    ap.add_argument("-o", "--output", help="정제본 저장 경로 (권장, 원본과 같은 경로 불가)")
+    destination = ap.add_mutually_exclusive_group(required=True)
+    destination.add_argument("-o", "--output", help="정제본 저장 경로 (권장, 원본과 같은 경로 불가)")
+    destination.add_argument("--stdout", action="store_true", help="정제한 본문 전체를 표준출력으로 보냄")
     args = ap.parse_args(argv)
+    if args.output == "":
+        ap.error("정제본 저장 경로를 지정하십시오.")
 
     try:
         with open(args.input, "rb") as f:
@@ -484,17 +490,17 @@ def main(argv=None) -> int:
 
     cleaned, removed, converted, nfc_changed = sanitize(text)
 
-    if args.output:
+    if args.stdout:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(newline="")
+        sys.stdout.write(cleaned)
+        sys.stdout.flush()
+    else:
         try:
             _write_atomic(args.output, cleaned)
         except OSError as e:
             err.write(f"[오류] 정제본을 저장할 수 없음: {e} — 기존 출력 파일은 바꾸지 않았음\n")
             return EXIT_ERROR
-    else:
-        if hasattr(sys.stdout, "reconfigure"):
-            sys.stdout.reconfigure(newline="")
-        sys.stdout.write(cleaned)
-        sys.stdout.flush()
 
     if converted:
         err.write(f"[안내] 줄·문단 구분 문자 {len(converted)}개를 줄바꿈으로 바꿈 (내용 보존)\n")
